@@ -9,8 +9,16 @@ require("dotenv").config()
 // ==================================================
 // الإعدادات العامة
 // ==================================================
-
+const cors = require('cors');
 const app = express()
+
+app.use(cors({
+  origin: [/^http:\/\/localhost:\d+$/],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'Accept-Language'],
+}));
+
+
 
 // خلف proxy في Render
 app.set("trust proxy", 1)
