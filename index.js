@@ -9,15 +9,8 @@ require("dotenv").config()
 // ==================================================
 // الإعدادات العامة
 // ==================================================
+
 const app = express()
-
-app.use(cors({
-  origin: [/^http:\/\/localhost:\d+$/],
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'Accept-Language'],
-}));
-
-
 
 // خلف proxy في Render
 app.set("trust proxy", 1)
@@ -44,7 +37,11 @@ const db = createDb()
 // ==================================================
 // 2. إعدادات Express
 // ==================================================
-
+app.use(cors({
+  origin: [/^http:\/\/localhost:\d+$/],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'Accept-Language'],
+}));
 app.use(cors({
     origin: (process.env.CORS_ORIGIN || "http://localhost:8080").split(","),
     allowedHeaders: [
@@ -3392,6 +3389,14 @@ const tracking = registerLiveTrackingRoutes(app, db, {
 const { mountVoiceTransit } = require("./voice-transit-module/integration/mountInExpress")
 
 mountVoiceTransit(app, { db })
+// ==================================================
+// 20.3 توقع الاكتظاظ
+// ==================================================
+
+const { registerForecastRoutes } = require("./forecast")
+
+registerForecastRoutes(app, db, { supervisorOnly, sendError })
+
 // ==================================================
 // 21. معالجة الأخطاء
 // ==================================================
