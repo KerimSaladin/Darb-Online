@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>اختبار البحث الصوتي — حافلات النقل</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --ink: #1c2530; --muted: #5b6776;
+    --line: #dde2e8; --accent: #1f6f5c; --accent-ink: #ffffff; --warn: #a33a1f; --warn-bg: #fdecea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161a1f; --card: #1f252c; --ink: #e8edf2; --muted: #9aa6b4;
+      --line: #313a44; --accent: #3fae94; --accent-ink: #0d1612; --warn: #ff9b85; --warn-bg: #3a1f1a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.25rem; margin: 8px 0 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  label { font-size: .85rem; color: var(--muted); }
+  input, select, button { font: inherit; color: inherit; }
+  input[type=text], input[type=number], select {
+    padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+  }
+  #text { flex: 1 1 240px; min-width: 0; }
+  button { padding: 9px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.rec { background: var(--warn); color: #fff; border-color: var(--warn); }
+  .coords input { width: 110px; }
+  .muted { color: var(--muted); font-size: .85rem; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: .75rem; border: 1px solid var(--line); margin-inline-end: 6px; }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+  .message { font-size: 1.1rem; line-height: 1.7; }
+  .res h3 { margin: 0 0 6px; font-size: 1rem; }
+  .res ul { margin: 6px 0; padding-inline-start: 20px; }
+  .res li { margin: 2px 0; }
+  details { margin-top: 8px; }
+  pre { direction: ltr; text-align: left; overflow: auto; background: var(--bg); padding: 10px; border-radius: 8px; font-size: .8rem; }
+  .err { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎙️ اختبار البحث الصوتي — حافلات النقل</h1>
+
+  <div class="card">
+    <div class="row">
+      <button id="mic" class="primary" type="button">🎤 تحدّث</button>
+      <input id="text" type="text" placeholder="أو اكتب سؤالك هنا (مثال: أقرب محطة، من حي 1300 مسكن إلى القطب)" autocomplete="off">
+      <button id="send" type="button">إرسال</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label for="lang">اللغة</label>
+      <select id="lang">
+        <option value="auto">تلقائي</option>
+        <option value="ar">العربية</option>
+        <option value="fr">Français</option>
+        <option value="en">English</option>
+      </select>
+      <span class="coords row">
+        <label for="lat">lat</label><input id="lat" type="number" step="any" placeholder="31.62">
+        <label for="lng">lng</label><input id="lng" type="number" step="any" placeholder="-2.22">
+        <button id="geo" type="button">📍 موقعي</button>
+      </span>
+    </div>
+    <p id="status" class="muted" role="status"></p>
+  </div>
+
+  <div id="out" hidden>
+    <div class="card">
+      <div id="badges"></div>
+      <p class="muted">ما فُهم من كلامك:</p>
+      <p id="transcript"></p>
+      <p id="message" class="message"></p>
+    </div>
+    <div id="results"></div>
+    <div class="card" id="meta">
+      <div id="alts"></div>
+      <div id="sources" class="muted"></div>
+      <details><summary>الاستعلام المنظم (JSON)</summary><pre id="query"></pre></details>
+      <details><summary>الرد الكامل</summary><pre id="raw"></pre></details>
+    </div>
+  </div>
+
+  <div id="error" class="card err" hidden></div>
+</main>
+
+<script>
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+const SPEECH_LANG = { auto: "ar-DZ", ar: "ar-DZ", fr: "fr-FR", en: "en-US" };
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  if (cls) e.className = cls;
+  return e;
+}
+
+function currentCoords() {
+  const lat = $("lat").value.trim(), lng = $("lng").value.trim();
+  return lat !== "" && lng !== "" ? { lat: Number(lat), lng: Number(lng) } : null;
+}
+
+function setStatus(text) { $("status").textContent = text || ""; }
+
+function lineLabel(l) {
+  return l && l.route_number ? `خط ${l.route_number} (${l.region})` : (l && l.line_key) || "";
+}
+
+// ---------- عرض النتائج (DOM آمن: لا innerHTML) ----------
+
+function renderBuses(parent, buses) {
+  if (!buses || !buses.length) return;
+  parent.appendChild(el("p", "حافلات جارية:", "muted"));
+  const ul = el("ul");
+  buses.forEach((b) => ul.appendChild(el("li", `${lineLabel(b.line)} — بعد ${b.minutes_remaining} دقيقة (حافلة ${b.bus_number})`)));
+  parent.appendChild(ul);
+}
+
+function renderResult(r) {
+  const card = el("div", null, "card res");
+  if (r.type === "station") {
+    const s = r.station;
+    card.appendChild(el("h3", "🚏 " + s.name));
+    if (s.distance_m !== undefined) card.appendChild(el("p", `على بعد ${s.distance_m} م — حوالي ${s.walking_minutes} دقيقة مشيًا`));
+    const ul = el("ul");
+    s.lines.forEach((l) => ul.appendChild(el("li", `${lineLabel(l)} — ${l.start_point || "—"} ← ${l.end_point || "—"} | ${l.operating_hours || "—"}`)));
+    card.appendChild(ul);
+    renderBuses(card, s.upcoming_buses);
+  } else if (r.type === "terminal") {
+    card.appendChild(el("h3", "🏁 " + r.label));
+    const ul = el("ul");
+    r.lines.forEach((l) => ul.appendChild(el("li", lineLabel(l))));
+    card.appendChild(ul);
+  } else if (r.type === "line") {
+    const l = r.line;
+    card.appendChild(el("h3", "🚌 " + lineLabel(l)));
+    card.appendChild(el("p", `من ${l.start_point || "—"} إلى ${l.end_point || "—"} | ${l.operating_hours || "—"} | الفاصل: ${l.trip_interval || "—"}`));
+    const ol = el("ol");
+    l.stops.forEach((s) => ol.appendChild(el("li", s.name + (s.lat === null ? " (بلا إحداثيات)" : ""))));
+    card.appendChild(ol);
+  } else if (r.type === "station_arrivals") {
+    card.appendChild(el("h3", "⏱️ " + r.station.name));
+    renderBuses(card, r.upcoming_buses);
+    if (!r.upcoming_buses.length) {
+      const ul = el("ul");
+      r.schedule.forEach((s) => ul.appendChild(el("li", `${lineLabel(s.line)} — ${s.operating_hours || "—"} | الفاصل: ${s.trip_interval || "—"}`)));
+      card.appendChild(ul);
+    }
+    if (!r.live_available) card.appendChild(el("p", "التتبع الحي غير متاح.", "muted"));
+  } else if (r.type === "route_option") {
+    card.appendChild(el("h3", `🧭 ${lineLabel(r.line)} — ${r.direction === "outbound" ? "ذهاب" : "إياب"}`));
+    card.appendChild(el("p", `اركب من «${r.board.name}» وانزل في «${r.alight.name}» — ${r.stops_count} محطة`));
+    card.appendChild(el("p", `تقدير: حوالي ${r.estimate.minutes} دقيقة، ${r.estimate.distance_m} م${r.estimate.incomplete ? " (ناقص: محطات بلا إحداثيات)" : ""}`, "muted"));
+    card.appendChild(el("p", r.stops.join(" ← "), "muted"));
+    renderBuses(card, r.upcoming_buses);
+  }
+  return card;
+}
+
+function render(out) {
+  $("error").hidden = true;
+  $("out").hidden = false;
+
+  const badges = $("badges"); badges.textContent = "";
+  badges.appendChild(el("span", out.query.intent, "badge"));
+  badges.appendChild(el("span", out.lang, "badge"));
+  badges.appendChild(el("span", out.query.extractor, "badge"));
+  badges.appendChild(el("span", `${out.timing_ms} ms`, "badge"));
+  badges.appendChild(el("span", out.data_source === "mock" ? "بيانات تجريبية" : "Supabase", out.data_source === "mock" ? "badge warn" : "badge"));
+  out.warnings.forEach((w) => badges.appendChild(el("span", w, "badge warn")));
+
+  $("transcript").textContent = out.transcript;
+  $("message").textContent = out.message;
+
+  const results = $("results"); results.textContent = "";
+  out.results.forEach((r) => results.appendChild(renderResult(r)));
+
+  const alts = $("alts"); alts.textContent = "";
+  if (out.alternatives.length) alts.appendChild(el("p", "نتائج مشابهة: " + out.alternatives.map((a) => a.name).join("، "), "muted"));
+
+  $("sources").textContent = out.sources.length
+    ? "المصدر: " + out.sources.map((s) => `${s.table}[${s.ids.join(",")}]`).join(" • ")
+    : "";
+
+  $("query").textContent = JSON.stringify(out.query, null, 2);
+  $("raw").textContent = JSON.stringify(out, null, 2);
+}
+
+function showError(out, fallback) {
+  $("out").hidden = true;
+  const box = $("error");
+  box.hidden = false;
+  box.textContent = out && out.error ? `${out.error.message} (${out.error.code})` : fallback;
+}
+
+// ---------- الإرسال ----------
+
+async function sendText(text) {
+  setStatus("جارٍ البحث…");
+  try {
+    const res = await fetch("/api/voice-query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, lang: $("lang").value, coords: currentCoords() })
+    });
+    const out = await res.json();
+    setStatus("");
+    out.ok ? render(out) : showError(out);
+  } catch (e) {
+    setStatus("");
+    showError(null, "تعذّر الاتصال بالخادم.");
+  }
+}
+
+async function sendAudio(blob) {
+  setStatus("جارٍ تحويل الصوت إلى نص…");
+  const c = currentCoords();
+  const q = new URLSearchParams({ lang: $("lang").value });
+  if (c) { q.set("lat", c.lat); q.set("lng", c.lng); }
+  try {
+    const res = await fetch("/api/voice-query?" + q, { method: "POST", headers: { "Content-Type": blob.type || "audio/webm" }, body: blob });
+    const out = await res.json();
+    setStatus("");
+    out.ok ? render(out) : showError(out);
+  } catch (e) {
+    setStatus("");
+    showError(null, "تعذّر الاتصال بالخادم.");
+  }
+}
+
+$("send").addEventListener("click", () => { const t = $("text").value.trim(); if (t) sendText(t); });
+$("text").addEventListener("keydown", (e) => { if (e.key === "Enter") $("send").click(); });
+
+$("geo").addEventListener("click", () => {
+  if (!navigator.geolocation) { setStatus("المتصفح لا يدعم تحديد الموقع."); return; }
+  navigator.geolocation.getCurrentPosition(
+    (p) => { $("lat").value = p.coords.latitude.toFixed(6); $("lng").value = p.coords.longitude.toFixed(6); setStatus("تم تحديد الموقع."); },
+    () => setStatus("تعذّر تحديد الموقع (الإذن مرفوض؟).")
+  );
+});
+
+// ---------- الميكروفون ----------
+// 1) Web Speech API (تحويل مباشر في المتصفح)  2) تسجيل ورفع الملف إن لم يكن متاحًا
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null, recorder = null, chunks = [], recording = false;
+
+function setRec(on) {
+  recording = on;
+  $("mic").textContent = on ? "⏹️ إيقاف" : "🎤 تحدّث";
+  $("mic").className = on ? "rec" : "primary";
+}
+
+$("mic").addEventListener("click", async () => {
+  if (recording) {
+    if (recognition) recognition.stop();
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    return;
+  }
+  if (SR) {
+    recognition = new SR();
+    recognition.lang = SPEECH_LANG[$("lang").value];
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    let finalText = "";
+    recognition.onresult = (ev) => {
+      let live = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const piece = ev.results[i][0].transcript;
+        if (ev.results[i].isFinal) finalText += piece; else live += piece;
+      }
+      $("text").value = (finalText + " " + live).trim();
+    };
+    recognition.onerror = (ev) => setStatus("خطأ في التعرف على الكلام: " + ev.error);
+    recognition.onend = () => {
+      setRec(false);
+      const t = $("text").value.trim();
+      if (t) sendText(t); else setStatus("لم أسمع شيئًا.");
+    };
+    setStatus("أستمع…");
+    setRec(true);
+    recognition.start();
+    return;
+  }
+  if (!navigator.mediaDevices || !window.MediaRecorder) { setStatus("المتصفح لا يدعم التسجيل الصوتي. اكتب سؤالك."); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recorder = new MediaRecorder(stream);
+    chunks = [];
+    recorder.ondataavailable = (e) => chunks.push(e.data);
+    recorder.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      setRec(false);
+      sendAudio(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }));
+    };
+    setStatus("أسجّل… اضغط إيقاف عند الانتهاء.");
+    setRec(true);
+    recorder.start();
+    setTimeout(() => { if (recorder && recorder.state === "recording") recorder.stop(); }, 10000);
+  } catch (e) {
+    setStatus("لا يوجد إذن للميكروفون.");
+  }
+});
+</script>
+</body>
+</html>
