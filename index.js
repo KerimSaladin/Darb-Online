@@ -37,18 +37,16 @@ const db = createDb()
 // ==================================================
 // 2. إعدادات Express
 // ==================================================
+
+const allowedOrigins = (process.env.CORS_ORIGIN || "")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/$/, ""))
+    .filter(Boolean)
+
 app.use(cors({
-  origin: [/^http:\/\/localhost:\d+$/],
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'Accept-Language'],
-}));
-app.use(cors({
-    origin: (process.env.CORS_ORIGIN || "http://localhost:8080").split(","),
-    allowedHeaders: [
-        "Content-Type",
-        "Accept-Language",
-        "Authorization"
-    ]
+    origin: [/^http:\/\/(localhost|127\.0\.0\.1):\d+$/, ...allowedOrigins],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allowedHeaders: ["Content-Type", "Authorization", "Accept", "Accept-Language"]
 }))
 
 app.use(express.json({ limit: "10kb" }))
@@ -3362,6 +3360,10 @@ app.get("/api/me", requireAuth, async (request, response) => {
 const { registerNearestRoutes } = require("./nearest-station")
 
 registerNearestRoutes(app, db, getLanguage)
+
+const { registerTripSuggestRoutes } = require("./trip-suggest")
+
+registerTripSuggestRoutes(app, db, getLanguage)
 
 // ==================================================
 // 20.1 الموقع المباشر والوصول المتوقع

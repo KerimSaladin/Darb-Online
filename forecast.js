@@ -21,6 +21,19 @@ function predict(payload) {
     })
 }
 
+async function forecastFor(db, date) {
+    const [history] = await db.query(
+        `
+        SELECT ride_date AS date, route_id, time_slot, students
+        FROM ridership
+        WHERE ride_date < ? AND ride_date >= CAST(? AS date) - 30
+        `,
+        [date, date]
+    )
+
+    return predict({ date, md5: MODEL_MD5, history })
+}
+
 function registerForecastRoutes(app, db, { supervisorOnly, sendError }) {
 
     app.get("/api/supervisor/forecast", supervisorOnly, async (request, response) => {
@@ -37,16 +50,7 @@ function registerForecastRoutes(app, db, { supervisorOnly, sendError }) {
         }
 
         try {
-            const [history] = await db.query(
-                `
-                SELECT ride_date AS date, route_id, time_slot, students
-                FROM ridership
-                WHERE ride_date < ? AND ride_date >= CAST(? AS date) - 30
-                `,
-                [date, date]
-            )
-
-            const rows = await predict({ date, md5: MODEL_MD5, history })
+            const rows = await forecastFor(db, date)
 
             response.json({
                 date,
@@ -63,4 +67,4 @@ function registerForecastRoutes(app, db, { supervisorOnly, sendError }) {
     })
 }
 
-module.exports = { registerForecastRoutes }
+module.exports = { registerForecastRoutes, forecastFor }
